@@ -244,7 +244,7 @@ function redibujoSuave(dibujar) {
 
 /* ---- Pantallas rápidas: el inicio y la salud muestran al instante lo último que se vio y se actualizan solas
    de fondo (si llegó algo nuevo, la pantalla se vuelve a dibujar). Se guarda en este navegador, por persona. ---- */
-const RAPIDAS = /^\/api\/(tablero|salud)(\?|$)/;
+const RAPIDAS = /^\/api\/(tablero|salud|salud\/lectura)(\?|$)/;
 const RAPIDA_FRESCA_MS = 15000;
 const rapidaEnCurso = new Set();
 let rapidaRedibujo = null;
@@ -1481,40 +1481,48 @@ const CFG_UI = [
 
 async function vistaAdmin(el) {
   if (!puede('admin')) throw new Error('Necesitás rol admin.');
-  el.innerHTML = `<div class="encabezado"><div><h1>Configuración</h1><p>Conexiones, umbrales de alertas y auditoría. Los usuarios se manejan en el portal de Herramientas.</p></div></div>
-    <div class="panel"><div class="tabs" id="atabs">${['Salud', 'Ajustes', 'Auditoría'].map((t, i) => `<button class="${i ? '' : 'activo'}" data-t="${i}">${t}</button>`).join('')}</div><div id="acont" class="panel-pad"></div></div>`;
-  const tabs = [adminSalud, async (c) => { await adminConfig(c); S.cfg = null; }, adminAuditoria];
+  el.innerHTML = `<div class="encabezado"><div><h1>Configuración</h1><p>Conexiones, umbrales de alertas, inteligencia artificial y auditoría.</p></div></div>
+    <div class="panel"><div class="tabs" id="atabs">${['Salud', 'Ajustes', 'IA', 'Auditoría'].map((t, i) => `<button data-t="${i}">${t}</button>`).join('')}</div><div id="acont" class="panel-pad"></div></div>`;
+  const tabs = [adminSalud, async (c) => { await adminConfig(c); S.cfg = null; }, adminIA, adminAuditoria];
   const ir = async (i) => {
+    try { sessionStorage.setItem('cfg_tab', String(i)); } catch { /* sin storage */ }
     $$('#atabs button').forEach(b => b.classList.toggle('activo', b.dataset.t === String(i)));
     $('#acont').innerHTML = '<span class="cargando"></span>';
     try { await tabs[i]($('#acont')); } catch (e) { $('#acont').innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
   };
   $$('#atabs button').forEach(b => b.onclick = () => ir(Number(b.dataset.t)));
-  ir(0);
+  let t0 = 0; try { t0 = Number(sessionStorage.getItem('cfg_tab')) || 0; } catch { /* sin storage */ }
+  ir(tabs[t0] ? t0 : 0);
 }
 async function adminSalud(el) {
   const s = await api('/api/salud');
-  const rc0 = s.recetas || {};
-  const fila = (ok, t, det, prueba, accion = '') => `<tr><td>${ok ? '<span class="badge b-ok">OK</span>' : '<span class="badge b-critica">Falta</span>'}</td><td><b>${t}</b><div class="small muted">${det}</div></td><td>${accion || (prueba ? `<button class="btn btn-chico" data-probar="${prueba}">Probar</button>` : '')}</td></tr>`;
-  el.innerHTML = `<table class="sin-orden tabla-salud"><tbody>
-    ${fila(s.gemini, 'Lectura de renglones (IA)', `${s.lectura_gateway ? 'Servicio gemini-luccianos · Claude → Gemini pago → respaldo gratuito, con el tope mensual compartido' : `GEMINI_KEY · modelos ${esc(s.gemini_modelos.join(', '))}`}${s.gemini_saturado ? ` · <span class="txt-neg">Lectura en pausa desde las ${esc(fmtFH(s.gemini_saturado + 'Z'))}: se reintenta sola</span>` : ''}`, 'gemini')}
-    ${fila(s.facturas_binding && s.costos_secret, 'App de facturas de proveedores', `Service binding FACTURAS ${s.facturas_binding ? 'cargado' : 'falta'} · COSTOS_SECRET ${s.costos_secret ? 'cargado' : 'falta'}`, 'facturas')}
-    ${fila(!!s.ultima_sync, 'Sincronización', s.ultima_sync ? `Última: ${fmtFH(s.ultima_sync + 'Z')} · hasta la factura #${esc(s.cursor || 0)}` : 'Todavía no corrió. Corre sola cada 10 minutos (Cron Trigger).')}
-    ${fila(true, 'Datos', `${s.insumos} insumo(s) · ${s.vinculos} descripción(es) vinculada(s) · ${s.renglones} renglón(es) leído(s)`)}
-    ${(() => { const rc = s.recetas || {}, pt = rc.PRODUCTO_TERMINADO, bs = rc.BASE, er = rc.error;
-      const ok = rc.shares && pt && bs && (!er || er.at < (pt.at > bs.at ? pt.at : bs.at));
-      return fila(rc.shares, 'Shares (recetas)', `${esc(rc.url || '')}${rc.shares ? '' : ' · faltan SHARES_USERNAME y SHARES_PASSWORD en el Worker'}`, 'shares')
-        + fila(ok, 'Recetas de Shares', `${pt ? `Productos: ${fmtFH(pt.at)} (${pt.cantidad})` : 'Productos: todavía no'} · ${bs ? `Bases: ${fmtFH(bs.at)} (${bs.cantidad})` : 'Bases: todavía no'} · ${rc.materias_primas || 0} materias primas${rc.costos_distintos ? ` · <b>${rc.costos_distintos} con costos distintos en distintas recetas</b>` : ''}${[pt, bs].filter(x => x?.recibidos != null && x.recibidos !== x.cantidad).map(x => `<br><span class="txt-neg">${x.tipo === 'BASE' ? 'Bases' : 'Productos'}: Shares mandó ${x.recibidos} y se guardaron ${x.cantidad} (sin código ${x.descartados?.sin_id || 0}, repetidos ${x.descartados?.repetidos || 0}, de otro tipo ${x.descartados?.otro_tipo || 0})</span>`).join('')}${er && (!pt || er.at > pt.at) ? `<br><span class="txt-neg">Último error (${fmtFH(er.at)}): ${esc(er.error)}</span>` : ''} · se traen solas a las 6`, null, puede('editor') ? `<button class="btn btn-chico" id="b-rec">${ICO.refresh}Traer ahora</button>` : '');
-    })()}
-    ${puede('admin') && rc0.shares ? fila(true, 'Control contra Shares', 'Le pregunta a Shares las recetas de varias formas y compara costos, recetas y cantidades con lo que tiene la app. Solo lee: no cambia nada.', null, `<button class="btn btn-chico" id="b-ctrl">${ICO.check}Controlar</button>`) : ''}
-  </tbody></table><p class="small muted">Versión ${esc(s.version)}</p>
-  ${s.lectura_gateway ? '<div id="salud-lectura" style="margin-top:18px"><span class="cargando"></span></div>' : ''}`;
-  // Gasto del mes y estado de la lectura paga: el mismo bloque que Facturas, Efectivo y Viáticos
-  const sl = $('#salud-lectura', el);
-  if (sl) api('/api/salud/lectura').then(r => { sl.innerHTML = htmlSaludGemini(r.gemini); }).catch(e => { sl.innerHTML = htmlSaludGemini({ error: e.message }); });
+  const rc = s.recetas || {}, pt = rc.PRODUCTO_TERMINADO, bs = rc.BASE, er = rc.error;
+  const recOk = rc.shares && pt && bs && (!er || er.at < (pt.at > bs.at ? pt.at : bs.at));
+  const probar = (k) => `<button class="btn btn-chico" data-probar="${k}">Probar</button>`;
+  const avisosRec = [pt, bs].filter(x => x?.recibidos != null && x.recibidos !== x.cantidad).map(x => `${x.tipo === 'BASE' ? 'Bases' : 'Productos'}: Shares mandó ${x.recibidos} y se guardaron ${x.cantidad}`);
+  if (er && (!pt || er.at > pt.at)) avisosRec.push(`Último error (${fmtFH(er.at)}): ${esc(er.error)}`);
+  el.innerHTML = saludHtml([
+    { titulo: 'Conexiones', filas: [
+      { ok: s.gemini && !s.gemini_saturado, t: 'Lectura con IA', det: 'Lee los renglones de las facturas · gasto y modelos en la pestaña IA', accion: `${probar('gemini')}<button class="btn btn-chico" data-ir-ia>Ver IA</button>`, err: s.gemini_saturado ? `En pausa desde las ${esc(fmtFH(s.gemini_saturado + 'Z'))}: se reintenta sola` : '' },
+      { ok: s.facturas_binding && s.costos_secret, t: 'App de Facturas', det: 'De ahí salen las facturas de materia prima', accion: probar('facturas'), err: !(s.facturas_binding && s.costos_secret) ? `Falta ${!s.facturas_binding ? 'la conexión FACTURAS' : 'la clave COSTOS_SECRET'} en el Worker` : '' },
+      { ok: rc.shares, t: 'Shares', det: 'Recetas y costos', accion: probar('shares'), err: rc.shares ? '' : 'Faltan SHARES_USERNAME y SHARES_PASSWORD en el Worker' },
+    ] },
+    { titulo: 'Datos', filas: [
+      { ok: !!s.ultima_sync, t: 'Facturas traídas', det: s.ultima_sync ? `Última vez ${fmtFH(s.ultima_sync + 'Z')} · hasta la #${esc(s.cursor || 0)} · se traen solas cada 10 minutos` : 'Todavía no corrió (corre sola cada 10 minutos)' },
+      { ok: recOk, t: 'Recetas de Shares', det: `${pt ? `${pt.cantidad} productos` : 'Productos: todavía no'} · ${bs ? `${bs.cantidad} bases` : 'bases: todavía no'} · ${rc.materias_primas || 0} materias primas${pt ? ` · traídas ${fmtFH(pt.at)}` : ''} · se traen solas a las 6${rc.costos_distintos ? ` · <b>${rc.costos_distintos} con costos distintos entre recetas</b>` : ''}`,
+        accion: `${puede('editor') ? `<button class="btn btn-chico" id="b-rec">${ICO.refresh}Traer ahora</button>` : ''}${puede('admin') && rc.shares ? `<button class="btn btn-chico" id="b-ctrl">${ICO.check}Controlar</button>` : ''}`, err: avisosRec.join('<br>') },
+      { ok: true, t: 'Insumos', det: `${s.insumos} insumo(s) · ${s.vinculos} descripción(es) vinculada(s) · ${s.renglones} renglón(es) leído(s)` },
+    ] },
+  ], `Versión ${esc(s.version)}`);
   const bct = $('#b-ctrl', el); if (bct) bct.onclick = () => controlShares();
   const brc = $('#b-rec', el); if (brc) brc.onclick = () => traerRecetas(brc, puede('admin'));
   $$('[data-probar]', el).forEach(b => b.onclick = () => conBoton(b, async () => { const r = await api('/api/probar/' + b.dataset.probar, { method: 'POST' }); toast(r.mensaje); }));
+  $$('[data-ir-ia]', el).forEach(b => b.onclick = () => $('#atabs button[data-t="2"]')?.click());
+}
+// Pestaña IA: lo que gasta esta app y todas, mes a mes, y los modelos (bloque común iaHtml)
+async function adminIA(el) {
+  const r = await api('/api/salud/lectura');
+  el.innerHTML = iaHtml(r.gemini);
 }
 
 // ---- Control contra Shares: cada consulta es un pedido aparte al Worker (una por vez, para no pasar el tiempo
@@ -2679,4 +2687,102 @@ function htmlSaludGemini(g, extras = []) {
         ${g.ultimos_errores.map(x => `<tr><td style="${td};white-space:nowrap">${fecha(x.fecha)}</td><td style="${td}">${e(x.archivo || '—')}</td><td style="${td};font-family:ui-monospace,monospace;font-size:12px;white-space:nowrap">${e(x.modelo || '—')}${x.http ? `<div style="opacity:.6">HTTP ${x.http}</div>` : ''}</td>
           <td style="${td}"><b>${e(SG_CATEGORIAS[x.categoria] || x.categoria)}</b><div style="opacity:.8">${e(x.mensaje || '')}</div></td></tr>`).join('')}
       </tbody></table></div>` : '<p style="margin:6px 0 0;opacity:.7">Sin errores registrados.</p>'}</div>`;
+}
+
+// ===========================================================================
+//  Configuración → Salud e IA — BLOQUE COMÚN (igual en todas las apps; copiar tal cual)
+//  saludHtml(bloques, pie): bloques = [{ titulo, filas: [{ ok, t, det, accion, err }] }]
+//  iaHtml(g, { extras, porSociedad }): g = respuesta de /salud de gemini-luccianos para esta app
+// ===========================================================================
+function cfgEstilos() {
+  if (document.getElementById('cfg-comun')) return;
+  document.head.insertAdjacentHTML('beforeend', `<style id="cfg-comun">
+  .cfg { --c-line: var(--line, #e5e3de); --c-mut: var(--muted, var(--mute, var(--ink-soft, #6c6a62))); --c-txt: var(--text, var(--ink, #1c1b16));
+    --c-ok: var(--pos, #1f7a45); --c-okbg: var(--pos-bg, #e6f2ea); --c-neg: var(--neg, #b42318);
+    --c-warn: var(--warn, #a15c07); --c-warnbg: var(--warn-bg, #fdf1dc); --c-s2: var(--surface-2, var(--paper-2, #f0efeb)); --c-s: var(--surface, var(--white, #fff));
+    color: var(--c-txt); }
+  .cfg-t { font-size: 11.5px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; color: var(--c-mut); margin: 22px 0 6px; }
+  .cfg-t:first-child { margin-top: 2px; }
+  .cfg-f { display: grid; grid-template-columns: 88px minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 11px 4px; border-top: 1px solid var(--c-line); }
+  .cfg-f:first-of-type { border-top: 0; }
+  .cfg-f b { font-weight: 600; }
+  .cfg-d { font-size: 12.5px; color: var(--c-mut); margin-top: 1px; }
+  .cfg-e { font-size: 12.5px; color: var(--c-neg); margin-top: 3px; }
+  .cfg-a { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+  .cfg-b { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; justify-self: start; white-space: nowrap; }
+  .cfg-b::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .cfg-b.ok { color: var(--c-ok); background: var(--c-okbg); }
+  .cfg-b.no { color: var(--c-warn); background: var(--c-warnbg); }
+  .cfg-pie { font-size: 12px; color: var(--c-mut); margin-top: 14px; }
+  .cfg-k { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+  .cfg-k > div { border: 1px solid var(--c-line); border-radius: 12px; padding: 12px 14px; background: var(--c-s); }
+  .cfg-k small { display: block; font-size: 11px; font-weight: 700; letter-spacing: .5px; text-transform: uppercase; color: var(--c-mut); }
+  .cfg-k strong { display: block; font-size: 22px; font-weight: 700; margin: 4px 0 2px; font-variant-numeric: tabular-nums; }
+  .cfg-k span { font-size: 12px; color: var(--c-mut); }
+  .cfg-tw { overflow-x: auto; border: 1px solid var(--c-line); border-radius: 12px; }
+  .cfg-tb { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .cfg-tb th { text-align: left; font-size: 11px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; color: var(--c-mut); background: var(--c-s2); padding: 8px 10px; white-space: nowrap; }
+  .cfg-tb td { padding: 9px 10px; border-top: 1px solid var(--c-line); vertical-align: top; }
+  .cfg-tb .n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .cfg-tb tr.esta td { background: color-mix(in srgb, var(--c-okbg) 55%, transparent); }
+  .cfg-tb tr.tot td { font-weight: 700; }
+  .cfg-tb small { display: block; color: var(--c-mut); font-size: 11.5px; }
+  .cfg-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+  .cfg-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line, #e5e3de); margin: 0 0 16px; }
+  .cfg-tabs button { border: 0; background: none; padding: 9px 12px; font: inherit; font-weight: 600; font-size: 14px; color: var(--muted, var(--ink-soft, #6c6a62)); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+  .cfg-tabs button.on { color: var(--text, var(--ink, #1c1b16)); border-bottom-color: var(--accent, #4f7a28); }
+  @media (max-width: 640px) { .cfg-f { grid-template-columns: 80px minmax(0, 1fr); } .cfg-a { grid-column: 2; justify-content: flex-start; } }
+  </style>`);
+}
+const cfgEsc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// Salud: bloques cortos, una línea por conexión o dato. det/err pueden traer HTML armado por la app (ya escapado).
+function saludHtml(bloques, pie = '') {
+  cfgEstilos();
+  return `<div class="cfg">${bloques.filter(b => b && b.filas.some(Boolean)).map(b => `<div class="cfg-t">${cfgEsc(b.titulo)}</div>
+    ${b.filas.filter(Boolean).map(f => `<div class="cfg-f"><span class="cfg-b ${f.ok ? 'ok' : 'no'}">${f.ok ? 'OK' : (f.txtNo || 'Falta')}</span>
+      <div><b>${cfgEsc(f.t)}</b>${f.det ? `<div class="cfg-d">${f.det}</div>` : ''}${f.err ? `<div class="cfg-e">${f.err}</div>` : ''}</div><div class="cfg-a">${f.accion || ''}</div></div>`).join('')}`).join('')}
+    ${pie ? `<div class="cfg-pie">${pie}</div>` : ''}</div>`;
+}
+const cfgUSD = (v) => 'US$ ' + (Number(v) || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const CFG_MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+const cfgMes = (m) => { const [y, mm] = String(m).split('-'); return `${CFG_MES[Number(mm) - 1] || mm} ${String(y).slice(2)}`; };
+const CFG_MODELO = { disponible: ['Disponible', 'ok'], enfermo: ['En pausa por fallas', 'no'], en_pausa_por_minuto: ['En pausa un minuto', 'no'], sin_credito: ['Sin crédito', 'no'], no_disponible: ['No disponible', 'no'], cuota_diaria_agotada: ['Cuota del día agotada', 'no'], sin_cuota_gratuita: ['Sin cuota gratis', 'no'] };
+// Pestaña IA: lo que gasta esta app y todas, mes a mes, y los modelos en uso (todo sale de gemini-luccianos)
+function iaHtml(g, { extras = [], porSociedad = null } = {}) {
+  cfgEstilos();
+  if (!g) return '<div class="cfg"><p class="cfg-d">Esta app no está conectada al servicio de lectura con IA.</p></div>';
+  if (g.error) return `<div class="cfg"><p class="cfg-e">${cfgEsc(g.error)}</p></div>`;
+  const p = g.pago || {};
+  const hoy = new Date();
+  const meses = Array.from({ length: 6 }, (_, i) => new Date(Date.UTC(hoy.getUTCFullYear(), hoy.getUTCMonth() - 5 + i, 1)).toISOString().slice(0, 7));
+  const apps = new Map();
+  for (const h of p.historial || []) {
+    const a = apps.get(h.app) || (apps.set(h.app, { nombre: h.app, esta: !!h.es_esta, meses: {} }), apps.get(h.app));
+    a.esta = a.esta || !!h.es_esta; a.meses[h.mes] = h;
+  }
+  const filasApps = [...apps.values()].sort((a, b) => (b.esta - a.esta) || ((b.meses[p.mes]?.usd || 0) - (a.meses[p.mes]?.usd || 0)));
+  const tabla = (titulo, nombreCol, filas) => {
+    if (!filas.length) return '';
+    const tm = (m) => filas.reduce((s, f) => s + (Number(f.meses[m]?.usd) || 0), 0);
+    return `<div class="cfg-t">${cfgEsc(titulo)}</div><div class="cfg-tw"><table class="cfg-tb"><thead><tr><th>${cfgEsc(nombreCol)}</th>${meses.map(m => `<th class="n">${cfgMes(m)}</th>`).join('')}</tr></thead><tbody>
+      ${filas.map(f => `<tr class="${f.esta ? 'esta' : ''}"><td><b>${cfgEsc(f.nombre)}</b>${f.esta ? '<small>esta app</small>' : ''}</td>${meses.map(m => `<td class="n">${f.meses[m] ? cfgUSD(f.meses[m].usd) : '<span style="color:var(--c-mut)">—</span>'}</td>`).join('')}</tr>`).join('')}
+      ${filas.length > 1 ? `<tr class="tot"><td>Total</td>${meses.map(m => `<td class="n">${filas.some(f => f.meses[m]) ? cfgUSD(tm(m)) : '<span style="color:var(--c-mut)">—</span>'}</td>`).join('')}</tr>` : ''}</tbody></table></div>`;
+  };
+  const modelos = (g.cadena_preciso || []).filter(m => m && m.modelo);
+  return `<div class="cfg">
+    <div class="cfg-k">
+      <div><small>Esta app este mes</small><strong>${cfgUSD(p.gasto_app_usd)}</strong><span>${cfgEsc(p.app_nombre || '')}</span></div>
+      <div><small>Todas las apps</small><strong>${cfgUSD(p.gastado_usd)}</strong><span>${p.proyeccion_usd != null ? 'proyección del mes ' + cfgUSD(p.proyeccion_usd) : 'en el mes'}</span></div>
+      <div><small>Tope mensual</small><strong>${p.tope_usd != null ? cfgUSD(p.tope_usd) : '—'}</strong><span>${p.porcentaje != null ? `usado ${p.porcentaje}%` : 'entre todas las apps'}</span></div>
+      <div><small>Costo por lectura</small><strong>${p.costo_promedio_usd != null ? cfgUSD(p.costo_promedio_usd) : '—'}</strong><span>promedio del mes</span></div>
+    </div>
+    ${porSociedad ? tabla('Esta app, por sociedad', 'Sociedad', porSociedad) : ''}
+    ${tabla('Todas las apps, mes a mes', 'App', filasApps)}
+    <div class="cfg-t">Modelos en uso · se prueban en este orden</div>
+    ${modelos.length ? `<div class="cfg-tw"><table class="cfg-tb"><thead><tr><th>Modelo</th><th>Estado</th><th class="n">Llamadas hoy</th><th class="n">Errores hoy</th></tr></thead><tbody>
+      ${modelos.map(m => { const [t, c] = CFG_MODELO[m.estado] || [m.estado, 'no']; return `<tr><td><span class="cfg-mono">${cfgEsc(m.modelo)}</span><small>${cfgEsc(m.familia || '')}</small></td>
+        <td><span class="cfg-b ${c}">${cfgEsc(t)}</span>${m.hasta_ar ? `<small>hasta las ${cfgEsc(m.hasta_ar)}</small>` : ''}${m.estado !== 'disponible' && m.ultimo_error ? `<small>${cfgEsc(String(m.ultimo_error).slice(0, 100))}</small>` : ''}</td>
+        <td class="n">${m.llamadas_hoy || 0}</td><td class="n">${m.errores_hoy || 0}</td></tr>`; }).join('')}</tbody></table></div>` : '<p class="cfg-d">Sin datos de los modelos.</p>'}
+    <div class="cfg-pie">${extras.filter(Boolean).map(([k, v]) => `${cfgEsc(k)}: <b>${cfgEsc(v)}</b>`).join(' · ')}${extras.length ? '<br>' : ''}En dólares, como cobra el servicio. El tope es compartido entre todas las apps.</div>
+  </div>`;
 }
