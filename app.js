@@ -57,9 +57,9 @@ const puede = (rol) => S.user && NIVEL[S.user.rol] >= NIVEL[rol];
 
 const fmtNum = new Intl.NumberFormat('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmtCant = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 3 });
-const $$m = (n) => { if (n === null || n === undefined || n === '') return '—'; const x = Number(n); return Number.isFinite(x) ? '$ ' + fmtNum.format(x) : '—'; };
+const $$m = (n) => { if (n === null || n === undefined || n === '') return '—'; const x = Number(n); return Number.isFinite(x) ? (S.simbolo || '$') + ' ' + fmtNum.format(x) : '—'; };
 // Importe con su moneda: pesos ($), dólares (US$), euros (€). Antes un importe en dólares se mostraba "DOL $ 32,88" y en ARS salía "ARS $".
-const $$mon = (n, mon) => { const m = String(mon || 'PES').toUpperCase(); if (m === 'PES' || m === 'ARS') return $$m(n); const x = Number(n); if (!Number.isFinite(x)) return '—';
+const $$mon = (n, mon) => { const m = String(mon || 'PES').toUpperCase(); if (m === 'PES' || m === 'ARS' || m === (S.monLoc || 'PES') || (m === 'DOL' && S.monLoc === 'USD')) return $$m(n); const x = Number(n); if (!Number.isFinite(x)) return '—';
   return ({ DOL: 'US$ ', USD: 'US$ ', EUR: '€ ', '060': '€ ' }[m] || m + ' ') + fmtNum.format(x); };
 const fmtF = (v) => {
   if (!v) return '—';
@@ -251,6 +251,8 @@ let rapidaRedibujo = null;
 function rapidaClave(path) { let u = ''; try { u = localStorage.getItem('herr_uid') || ''; } catch (e) { /* sin storage */ } return 'rapida:' + u + ':' + path; }
 function rapidaGuardar(k, d) { try { localStorage.setItem(k, JSON.stringify({ at: Date.now(), data: d })); } catch (e) { /* sin lugar: se ignora */ } }
 async function api(path, opts = {}) {
+  // Multi-país: con una sociedad de afuera elegida, todo se pide para esa sociedad
+  if (S.soc && S.soc !== 'ARGENTINA' && /^\/api\//.test(path) && !/^\/api\/(yo|logout)(\/|$)/.test(path) && !/[?&]soc=/.test(path)) path += (path.includes('?') ? '&' : '?') + 'soc=' + encodeURIComponent(S.soc);
   const metodo = String(opts.method || 'GET').toUpperCase();
   if (metodo !== 'GET') {
     // se cambió algo: lo guardado de las pantallas rápidas (tablero, contadores) ya no vale
@@ -432,7 +434,7 @@ const iniciales = (s) => String(s || '?').replace(/[^\p{L}\p{N}\s]/gu, ' ').spli
 const colorDe = (s) => COLORES_AV[[...String(s || '')].reduce((a, c) => a + c.charCodeAt(0), 0) % COLORES_AV.length];
 const cuad = (s) => `<span class="cuad" style="background:${colorDe(s)}" aria-hidden="true">${esc(iniciales(s))}</span>`;
 const nombreProv = (f) => f.razon_social_emisor || 'Sin identificar';
-const $$corto = (n) => { n = Number(n) || 0; return Math.abs(n) >= 1e6 ? '$ ' + (n / 1e6).toLocaleString('es-AR', { maximumFractionDigits: 1 }) + ' M' : $$m(n); };
+const $$corto = (n) => { n = Number(n) || 0; return Math.abs(n) >= 1e6 ? (S.simbolo || '$') + ' ' + (n / 1e6).toLocaleString('es-AR', { maximumFractionDigits: 1 }) + ' M' : $$m(n); };
 
 // Ojito para ver la contraseña: se agrega solo a cualquier campo de contraseña que aparezca (login, Mi cuenta, modales)
 function ojosClave(root = document) {
@@ -662,8 +664,8 @@ function shell(ruta) {
     </aside>
     <div style="min-width:0">
       <header class="top"><img class="marca-m" src="logo-negro.png" alt="Lucciano's"><div class="crumbs">${ruta.miga}</div>
-        <label class="buscar">${ICO.search}<input id="buscar-global" placeholder="Buscar insumo o proveedor…" aria-label="Buscar"><kbd>Ctrl K</kbd></label>
-        <button class="ibtn" id="b-actualizar" title="Actualizar" aria-label="Actualizar">${ICO.refresh}</button></header>
+        <label class="buscar">${ICO.search}<input id="buscar-global" placeholder="Buscar…" aria-label="Buscar insumo o proveedor (Ctrl K)" title="Buscar insumo o proveedor (Ctrl K)"></label><span style="flex:1"></span>
+        ${selectorSoc()}<button class="ibtn" id="b-actualizar" title="Actualizar" aria-label="Actualizar">${ICO.refresh}</button></header>
       <main id="vista" class="entra"><div class="vacio"><span class="cargando"></span></div></main>
     </div></div>
     <nav class="mnav" aria-label="Secciones">
@@ -697,7 +699,9 @@ async function router() {
   const h = location.hash || '#/tablero';
   const r = RUTAS.find(x => x.re.test(h)) || RUTAS[0];
   const m = h.match(r.re) || [];
+  ponerMoneda((socActual().moneda) || 'PES');
   $('#app').innerHTML = shell(r);
+  conectarSelector();
   $('#b-tema').onclick = alternarTema;
   $('#b-actualizar').onclick = actualizar;
   const bg = $('#buscar-global');
@@ -715,7 +719,12 @@ async function router() {
 async function iniciar() {
   if (await canjearAcceso() === 'redirigiendo') return;
   if (!S.token) return vistaLogin();
-  try { const r = await api('/api/yo'); S.user = r.usuario; } catch { return vistaLogin(); }
+  try {
+    const r = await api('/api/yo'); S.user = r.usuario;
+    S.socs = r.sociedades && r.sociedades.length ? r.sociedades : [{ sigla: 'ARGENTINA', nombre: 'Argentina', moneda: 'PES' }];
+    let g = null; try { g = localStorage.getItem('costos_soc'); } catch { /* sin storage */ }
+    S.soc = S.socs.some(s => s.sigla === g) ? g : S.socs[0].sigla;
+  } catch { return vistaLogin(); }
   await router();
 }
 window.addEventListener('hashchange', router);
@@ -1369,7 +1378,7 @@ function pasoLindo(rango, n = 4) {
   const bruto = rango / n, p = Math.pow(10, Math.floor(Math.log10(bruto))), f = bruto / p;
   return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
 }
-const fmtEje = (v) => '$ ' + (v >= 100000 ? Math.round(v).toLocaleString('es-AR') : v.toLocaleString('es-AR', { maximumFractionDigits: v < 100 ? 2 : 0 }));
+const fmtEje = (v) => (S.simbolo || '$') + ' ' + (v >= 100000 ? Math.round(v).toLocaleString('es-AR') : v.toLocaleString('es-AR', { maximumFractionDigits: v < 100 ? 2 : 0 }));
 
 function graficoPrecios(cont, leyendaEl, compras, u) {
   const cs = (compras || []).filter(c => c.fecha && c.precio > 0);
@@ -1899,7 +1908,7 @@ const recItems = (tipo) => (R.cat?.items || []).filter(i => !tipo || i.tipo === 
 // Formatos
 const fmt4R = new Intl.NumberFormat('es-AR', { minimumFractionDigits: 0, maximumFractionDigits: 4 });
 const fmt6R = new Intl.NumberFormat('es-AR', { minimumFractionDigits: 0, maximumFractionDigits: 6 });
-const $$u = (n) => { const x = Number(n); if (n === null || n === undefined || !Number.isFinite(x)) return '—'; return '$ ' + (Math.abs(x) >= 1 || x === 0 ? fmtNum.format(x) : fmt4R.format(x)); };
+const $$u = (n) => { const x = Number(n); if (n === null || n === undefined || !Number.isFinite(x)) return '—'; return (S.simbolo || '$') + ' ' + (Math.abs(x) >= 1 || x === 0 ? fmtNum.format(x) : fmt4R.format(x)); };
 const fmtCantR = (n) => { const x = Number(n) || 0; return Math.abs(x) < 0.001 && x !== 0 ? fmt6R.format(x) : fmt4R.format(x); };
 const pctTxt = (v, total) => total ? (v / total * 100).toLocaleString('es-AR', { maximumFractionDigits: 1 }) + ' %' : '—';
 const varPctR = (antes, ahora) => (antes && Number(antes) ? (ahora - antes) / antes * 100 : null);
@@ -2785,4 +2794,57 @@ function iaHtml(g, { extras = [], porSociedad = null } = {}) {
         <td class="n">${m.llamadas_hoy || 0}</td><td class="n">${m.errores_hoy || 0}</td></tr>`; }).join('')}</tbody></table></div>` : '<p class="cfg-d">Sin datos de los modelos.</p>'}
     <div class="cfg-pie">${extras.filter(Boolean).map(([k, v]) => `${cfgEsc(k)}: <b>${cfgEsc(v)}</b>`).join(' · ')}${extras.length ? '<br>' : ''}En dólares, como cobra el servicio. El tope es compartido entre todas las apps.</div>
   </div>`;
+}
+
+// ===========================================================================
+//  MULTI-PAÍS (1.9.0): selector de sociedad (el mismo que Facturas) y moneda de los importes.
+//  Con una sociedad de afuera se ven sus compras, insumos, alertas y recetas, en su moneda.
+// ===========================================================================
+const SIMBOLO_MON = { PES: '$', EUR: '€', USD: 'US$', UYU: '$U', CLP: 'CLP$', PYG: '₲', MAD: 'MAD' };
+function ponerMoneda(mon) { S.monLoc = mon || 'PES'; S.simbolo = SIMBOLO_MON[S.monLoc] || S.monLoc; }
+const regionDeSigla = (s) => String(s || '').toUpperCase().replace(/\d+$/, '');
+const socActual = () => (S.socs || []).find(s => s.sigla === S.soc) || { sigla: 'ARGENTINA', nombre: 'Argentina', moneda: 'PES' };
+const GRUPO_REG = { ITA: 'Europa', ESP: 'Europa', U: 'Uruguay', USA: 'Estados Unidos', CL: 'Chile', PY: 'Paraguay', MAR: 'Marruecos' };
+const PAIS_REG = { ITA: 'Italia', ESP: 'España', U: 'Uruguay', USA: 'Estados Unidos', CL: 'Chile', PY: 'Paraguay', MAR: 'Marruecos' };
+const paisDeSoc = (s) => s.sigla === 'ARGENTINA' ? 'Argentina' : (PAIS_REG[regionDeSigla(s.region || s.sigla)] || '');
+const ICO_SOC = {
+  building: svgI('<path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h2a2 2 0 0 1 2 2v10M3 21h18M8 7h4M8 11h4M8 15h4"/>'),
+  store: svgI('<path d="M3 9l1.5-5h15L21 9M3 9v11h18V9M3 9h18M9 20v-6h6v6"/>'),
+  chev: svgI('<path d="m6 9 6 6 6-6"/>'),
+  check: svgI('<path d="M20 6 9 17l-5-5"/>'),
+};
+function selectorSoc() {
+  if (!S.socs || S.socs.length < 2) return '';
+  const act = socActual(), grupos = [];
+  for (const s of S.socs) {
+    const g = s.sigla === 'ARGENTINA' ? 'Argentina' : (GRUPO_REG[regionDeSigla(s.region || s.sigla)] || 'Otras');
+    let x = grupos.find(y => y.g === g); if (!x) grupos.push(x = { g, items: [] }); x.items.push(s);
+  }
+  return `<div class="soc-sel" id="soc-sel"><button type="button" class="soc-btn" aria-haspopup="listbox" aria-expanded="false" title="Sociedad con la que trabajás">
+      <span class="soc-ic">${act.sigla === 'ARGENTINA' ? ICO_SOC.store : ICO_SOC.building}</span><span class="soc-nom">${esc(act.nombre)}</span><span class="soc-ch">${ICO_SOC.chev}</span></button>
+    <div class="soc-pan" role="listbox" hidden>${grupos.map(g => `<div class="soc-g">${esc(g.g)}</div>${g.items.map(s => `<button type="button" class="soc-op ${s.sigla === S.soc ? 'sel' : ''}" role="option" aria-selected="${s.sigla === S.soc}" data-soc="${esc(s.sigla)}">
+        <span class="soc-av">${s.sigla === 'ARGENTINA' ? ICO_SOC.store : ICO_SOC.building}</span><span class="soc-t">${esc(s.nombre)}<small>${s.sigla === 'ARGENTINA' ? 'Todas las empresas de Argentina' : esc(paisDeSoc(s))}</small></span><span class="soc-ok">${ICO_SOC.check}</span></button>`).join('')}`).join('')}</div></div>`;
+}
+function elegirSoc(sigla) {
+  S.soc = sigla;
+  try { localStorage.setItem('costos_soc', sigla); } catch { /* sin storage */ }
+  // Las recetas en memoria eran de la sociedad anterior
+  R.cat = null; R.porKey = null; R.mp = null; R.ins = null; R.insPorMp = null; R.expl = new Map(); R.usos = null; R.cambios = null;
+  // Las pantallas de detalle son de una sociedad: se vuelve al tablero
+  if (location.hash === '#/tablero') router(); else location.hash = '#/tablero';
+}
+function conectarSelector() {
+  const w = $('#soc-sel');
+  if (!w) return;
+  const btn = $('.soc-btn', w), pan = $('.soc-pan', w);
+  const cerrar = () => { pan.hidden = true; btn.setAttribute('aria-expanded', 'false'); document.removeEventListener('mousedown', fuera, true); document.removeEventListener('keydown', tecla, true); };
+  const fuera = (e) => { if (!w.contains(e.target)) cerrar(); };
+  const tecla = (e) => { if (e.key === 'Escape') { cerrar(); btn.focus(); } };
+  btn.onclick = () => {
+    if (!pan.hidden) return cerrar();
+    pan.hidden = false; btn.setAttribute('aria-expanded', 'true');
+    document.addEventListener('mousedown', fuera, true); document.addEventListener('keydown', tecla, true);
+    ($('.soc-op.sel', pan) || $('.soc-op', pan))?.focus();
+  };
+  $$('.soc-op', pan).forEach(o => o.onclick = () => { cerrar(); if (o.dataset.soc !== S.soc) elegirSoc(o.dataset.soc); });
 }
