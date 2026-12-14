@@ -896,7 +896,7 @@ const dec = (n) => n === null || n === undefined || n === '' ? '' : String(Math.
 
 // ---- Buscador de insumos: reemplaza a un <select> (que queda oculto y sigue funcionando igual por detrás) ----
 // Se escribe para filtrar; flechas + Enter para elegir; Esc para cerrar.
-function comboSelect(sel, { placeholder = 'Escribí para buscar…' } = {}) {
+function comboSelect(sel, { placeholder = 'Escribí para buscar…', vacio = 'Ningún insumo coincide. Si no existe, usá “Sin Shares (nuevo)”.' } = {}) {
   if (!sel || sel.dataset.combo) return;
   sel.dataset.combo = '1';
   sel.classList.add('hidden');
@@ -913,7 +913,7 @@ function comboSelect(sel, { placeholder = 'Escribí para buscar…' } = {}) {
     vis = ops.filter(o => q.every(w => normQ(o.text + ' ' + o.extra).includes(w))).slice(0, 60);
     act = Math.max(0, Math.min(act, vis.length - 1));
     ul.innerHTML = vis.length ? vis.map((o, i) => `<li role="option" data-i="${i}" class="${i === act ? 'on' : ''} ${o.value === sel.value ? 'sel' : ''}"><span>${esc(o.text)}</span>${o.extra ? `<small>${esc(o.extra)}</small>` : ''}</li>`).join('')
-      : '<li class="vacio-combo">Ningún insumo coincide. Si no existe, usá “Insumo nuevo”.</li>';
+      : `<li class="vacio-combo">${esc(vacio)}</li>`;
     ul.hidden = false;
     const on = $('li.on', ul); if (on) on.scrollIntoView({ block: 'nearest' });
   };
@@ -1079,12 +1079,20 @@ async function vistaVincular(el) {
       <select id="f-prov" style="max-width:260px"><option value="">Todos los proveedores</option>${provs.map(p => `<option>${esc(p)}</option>`).join('')}</select></div>
       ${ed ? `<div class="barra-sel" id="barra-sel" hidden><span id="sel-n"></span><button class="btn btn-chico" id="sel-limpiar">Desmarcar</button><button class="btn btn-rojo btn-chico" id="sel-ign">${ICO.x}No son insumos</button></div>` : ''}
       <div class="tabla-wrap"><table class="sin-orden tabla-vinc${ed ? ' con-sel' : ''}" id="t-vinc"><thead><tr><th>Producto en la factura</th><th class="num">Precio facturado</th><th>Es el insumo…</th><th class="num">Precio comparable</th><th></th></tr></thead><tbody id="tb"></tbody></table></div></div>`;
+  // 1.11.0: si no hay un insumo conocido, se sugiere la materia prima de Shares que más se parece
+  const mpLista = r.mp || [];
+  const insDeMp = new Map(r.insumos.filter(i => i.codigo_shares).map(i => [Number(i.codigo_shares), i]));
   const sugerencia = (g) => {
-    const ins = g.sugerido_insumo_id ? insPorId.get(g.sugerido_insumo_id) : null;
-    const nombre = ins ? ins.nombre : g.nombre_sugerido;
+    let ins = g.sugerido_insumo_id ? insPorId.get(g.sugerido_insumo_id) : null, mp = null;
+    if (!ins && mpLista.length) {
+      const base = g.nombre_sugerido || g.descripcion;
+      const mejor = mpLista.map(m => ({ m, s: parecido(base, m.denominacion) })).sort((a, b) => b.s - a.s)[0];
+      if (mejor && mejor.s >= 0.5) { mp = mejor.m; ins = insDeMp.get(mp.id) || null; }
+    }
+    const nombre = ins ? ins.nombre : mp ? mp.denominacion : g.nombre_sugerido;
     if (!nombre) return null;
     const u = ins ? ins.unidad : (g.unidad_base || 'kg');
-    return { ins, nombre, u, factor: factorSugerido(g, u), nuevo: !ins };
+    return { ins, mp: ins ? null : mp, nombre, u, factor: factorSugerido(g, u), nuevo: !ins && !mp, shares: !!(mp || ins?.codigo_shares) };
   };
   const pintar = () => {
     const q = normQ($('#q').value);
@@ -1102,7 +1110,7 @@ async function vistaVincular(el) {
         <td><div class="vp-prod">${ed ? `<label class="ck" title="Marcar"><input type="checkbox" data-sel="${k}" ${sel.has(k) ? 'checked' : ''} aria-label="Marcar"><span class="ck-box"></span></label>` : ''}<div><div class="vp-desc">${esc(g.descripcion)}</div>
           <div class="vp-meta">${g.codigo ? `Cód. ${esc(g.codigo)} · ` : ''}${g.n} compra${g.n > 1 ? 's' : ''} · última ${fmtF(g.ultima_fecha)} · <a href="#/factura/${g.factura_id}" data-irfac="${g.factura_id}">ver factura</a></div></div></div></td>
         <td class="num"><b>${$$mon(g.precio_unitario, g.moneda)}</b><div class="vp-meta">por ${esc(s ? unidadMostrar(g.unidad, s.factor, s.u, g.descripcion) : unidadFact(g.unidad))}</div></td>
-        <td>${s ? `<div class="vp-ins">${esc(s.nombre)}${s.nuevo ? '<span class="vp-nuevo">nuevo</span>' : ''}</div><div class="vp-meta">${esc(textoEquivale(g.unidad, s.factor, s.u, g.descripcion))}</div>` : '<span class="vp-meta">Sin sugerencia</span>'}</td>
+        <td>${s ? `<div class="vp-ins">${esc(s.nombre)}${s.shares ? '<span class="vp-shares">Shares</span>' : s.nuevo ? '<span class="vp-nuevo">nuevo</span>' : ''}</div><div class="vp-meta">${esc(textoEquivale(g.unidad, s.factor, s.u, g.descripcion))}</div>` : '<span class="vp-meta">Sin sugerencia</span>'}</td>
         <td class="num">${pc ? `<b>${fmtP(pc, s.u)}</b>${raro ? `<div class="vp-meta txt-neg con-ico-chico">${ICO.alert}${esc(motivo)}</div>` : ''}` : '<span class="vp-meta">—</span>'}</td>
         <td class="acc-vinc"><div class="acc-in">${puede('editor') ? `${s && s.factor && !raro ? `<button class="btn btn-acento btn-chico" data-ok="${k}">${ICO.check}Confirmar</button>` : ''}<button class="btn btn-chico" data-v="${k}">${s && s.factor ? 'Cambiar' : 'Vincular'}</button><button class="ibtn ib-x" data-ign="${k}" title="No es insumo (flete, servicio, descuento…)" aria-label="No es insumo">${ICO.x}</button>` : ''}</div></td></tr>`;
     };
@@ -1123,10 +1131,10 @@ async function vistaVincular(el) {
     barra();
     $$('#tb tr[data-fac]').forEach(tr => tr.onclick = (e) => { if (e.target.closest('button')) return; e.preventDefault(); irFactura(tr.dataset.fac); });
     $$('#tb [data-irfac]').forEach(a => a.onclick = (e) => { e.preventDefault(); e.stopPropagation(); irFactura(a.dataset.irfac); });
-    $$('[data-v]').forEach(b => b.onclick = () => modalVincular(r.grupos[b.dataset.v], r.insumos, () => router()));
+    $$('[data-v]').forEach(b => b.onclick = () => modalVincular(r.grupos[b.dataset.v], r.insumos, () => router(), r.mp || []));
     $$('[data-ok]').forEach(b => b.onclick = () => conBoton(b, async () => {
       const g = r.grupos[b.dataset.ok], s = sugerencia(g);
-      await api('/api/vincular', { method: 'POST', body: { cuit: g.cuit, clave: g.clave, factor: s.factor, ...(s.ins ? { insumo_id: s.ins.id } : { nuevo: { nombre: s.nombre, unidad: s.u, rubro: '' } }) } });
+      await api('/api/vincular', { method: 'POST', body: { cuit: g.cuit, clave: g.clave, factor: s.factor, ...(s.ins ? { insumo_id: s.ins.id } : s.mp ? { mp_shares_id: s.mp.id, unidad: s.u } : { nuevo: { nombre: s.nombre, unidad: s.u, rubro: '' } }) } });
       toast(`Vinculado a ${s.nombre}`); S.cnt = null; await vistaVincular(el);
     }));
     $$('[data-ign]').forEach(b => b.onclick = () => conBoton(b, async () => {
@@ -1149,13 +1157,22 @@ async function vistaVincular(el) {
   contadores();
 }
 
-function modalVincular(g, insumos, alTerminar) {
+function modalVincular(g, insumos, alTerminar, mps = []) {
   const sugIns = g.sugerido_insumo_id ? insumos.find(i => i.id === g.sugerido_insumo_id) : null;
+  // 1.11.0: materias primas de Shares (la opción principal): la más parecida primero
+  const insDeMp = new Map(insumos.filter(i => i.codigo_shares).map(i => [Number(i.codigo_shares), i]));
+  const sugMp = mps.map(m => ({ m, s: parecido(g.nombre_sugerido || g.descripcion, m.denominacion) })).filter(x => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 4);
+  const mpIni = sugIns?.codigo_shares ? Number(sugIns.codigo_shares) : (!sugIns && sugMp[0]?.s >= 0.5 ? sugMp[0].m.id : null);
+  const modoIni = mps.length && (mpIni || !sugIns) ? 'shares' : (sugIns || !g.nombre_sugerido ? 'existente' : 'nuevo');
   const rubros = [...new Set([...RUBROS_BASE, ...(S.rubros || [])])];
   const unit = g.ult_unit_ars || (g.cantidad ? g.importe_ars / g.cantidad : null);   // $ por unidad facturada de la última compra (en pesos)
   modal(`<h2>Vincular descripción</h2>
     <p class="muted" style="margin-bottom:14px"><b>${esc(g.proveedor)}</b><br><span class="desc-fac">${esc(g.descripcion)}</span><br>${g.n} compra(s) · ${$$m(g.precio_unitario)} por ${esc(unidadMostrar(g.unidad, factorSugerido(g, sugIns?.unidad || g.unidad_base || 'kg'), null, g.descripcion))}${g.factura_id ? ` · <a href="#/factura/${g.factura_id}" data-irfac="${g.factura_id}">ver factura</a>` : ''}</p>
-    <div class="seg" id="v-modo"><button type="button" data-m="existente" class="${sugIns || !g.nombre_sugerido ? 'on' : ''}">Insumo existente</button><button type="button" data-m="nuevo" class="${!sugIns && g.nombre_sugerido ? 'on' : ''}">Insumo nuevo</button></div>
+    <div class="seg" id="v-modo">${mps.length ? `<button type="button" data-m="shares" class="${modoIni === 'shares' ? 'on' : ''}">De Shares</button>` : ''}<button type="button" data-m="existente" class="${modoIni === 'existente' ? 'on' : ''}">Insumo de la app</button><button type="button" data-m="nuevo" class="${modoIni === 'nuevo' ? 'on' : ''}">Sin Shares (nuevo)</button></div>
+    ${mps.length ? `<div id="v-shares"><div class="campo"><label>Materia prima de Shares</label>${sugMp.length ? `<div class="chips v-sug-mp">${sugMp.map(x => `<button type="button" class="btn btn-chico" data-sugmp="${x.m.id}">${esc(x.m.denominacion)}</button>`).join('')}</div>` : ''}
+      <select id="v-mp"><option value="">Elegí…</option>${mps.map(m => `<option value="${m.id}" data-nombre="${esc(m.denominacion)}" data-extra="${m.id} · ${esc($$u(m.costo))}${insDeMp.has(m.id) ? ' · ya tiene compras' : ''}" ${m.id === mpIni ? 'selected' : ''}>${esc(m.denominacion)}</option>`).join('')}</select>
+      <div class="ayuda" id="v-mp-ayuda"></div></div>
+      <div class="campo" id="v-mp-u"><label>Se mide por</label><div class="seg" id="v-u2">${Object.entries(UNI).map(([k, v]) => `<button type="button" data-u="${k}" class="${(g.unidad_base || 'kg') === k ? 'on' : ''}">${v}</button>`).join('')}</div></div></div>` : ''}
     <div id="v-exist" class="campo"><label>Insumo</label><select id="v-ins"><option value="">Elegí…</option>${insumos.map(i => `<option value="${i.id}" data-u="${i.unidad}" data-nombre="${esc(i.nombre)}" data-extra="${esc(UNI_C[i.unidad])}${i.rubro ? ' · ' + esc(i.rubro) : ''}" ${sugIns?.id === i.id ? 'selected' : ''}>${esc(i.nombre)}</option>`).join('')}</select></div>
     <div id="v-nuevo" class="hidden"><div class="campo"><label>Nombre del insumo</label><input id="v-nom" value="${esc(g.nombre_sugerido || '')}" placeholder="Genérico, sin marca"></div>
       <div class="fila2"><div class="campo"><label>Rubro</label><input id="v-rub" list="dl-rub2" placeholder="Lácteos, Frutas…"><datalist id="dl-rub2">${rubros.map(x => `<option value="${esc(x)}">`).join('')}</datalist></div>
@@ -1164,11 +1181,19 @@ function modalVincular(g, insumos, alTerminar) {
       <div class="ayuda" id="v-prev"></div></div>
     <div class="acciones" style="margin-top:6px"><button class="btn btn-negro" id="v-ok">${ICO.link}Vincular</button></div>`, {
     alMontar: (m, cerrar) => {
-      let modo = $('#v-modo .on', m).dataset.m, uNuevo = g.unidad_base || 'kg';
-      const unidad = () => modo === 'nuevo' ? uNuevo : ($('#v-ins', m).selectedOptions[0]?.dataset.u || 'kg');
+      let modo = $('#v-modo .on', m).dataset.m, uNuevo = g.unidad_base || 'kg', uMp = g.unidad_base || 'kg';
+      const insMp = () => insDeMp.get(Number($('#v-mp', m)?.value)) || null;   // insumo de la app ya unido a esa materia prima
+      const unidad = () => modo === 'nuevo' ? uNuevo : modo === 'shares' ? (insMp()?.unidad || uMp) : ($('#v-ins', m).selectedOptions[0]?.dataset.u || 'kg');
       const prev = () => {
         $('#v-exist', m).classList.toggle('hidden', modo !== 'existente');
         $('#v-nuevo', m).classList.toggle('hidden', modo !== 'nuevo');
+        if ($('#v-shares', m)) {
+          $('#v-shares', m).classList.toggle('hidden', modo !== 'shares');
+          const im = insMp();
+          $('#v-mp-u', m).classList.toggle('hidden', !!im || !$('#v-mp', m).value);
+          $('#v-mp-ayuda', m).textContent = !$('#v-mp', m).value ? 'Escribí para buscar en las materias primas que usan las recetas de Shares.'
+            : im ? `Ya tiene compras vinculadas como “${im.nombre}”: se suma ahí.` : 'Se crea el insumo con este nombre y queda unido a Shares: las compras actualizan el costo real de las recetas.';
+        }
         $('#v-ul', m).textContent = UNI_C[unidad()];
         // Si se compra directamente en la unidad del insumo (kg por kg), no hay nada que convertir: se oculta la pregunta
         const directo = factorDirecto(g.unidad, unidad()) === 1;
@@ -1183,16 +1208,23 @@ function modalVincular(g, insumos, alTerminar) {
       };
       $$('#v-modo button', m).forEach(b => b.onclick = () => { modo = b.dataset.m; $$('#v-modo button', m).forEach(x => x.classList.toggle('on', x === b)); prev(); });
       $$('#v-u button', m).forEach(b => b.onclick = () => { uNuevo = b.dataset.u; $$('#v-u button', m).forEach(x => x.classList.toggle('on', x === b)); prev(); });
+      $$('#v-u2 button', m).forEach(b => b.onclick = () => { uMp = b.dataset.u; $$('#v-u2 button', m).forEach(x => x.classList.toggle('on', x === b)); reFactor(); });
       // Al cambiar de insumo (o de unidad del nuevo), si la unidad facturada es directa se completa sola
       const reFactor = () => { $('#v-fac', m).value = factorSugerido({ ...g, unidad_base: g.unidad_base === unidad() ? g.unidad_base : null, contenido: g.unidad_base === unidad() ? g.contenido : null }, unidad()) ?? ''; prev(); };
       comboSelect($('#v-ins', m));
       $('#v-ins', m).onchange = reFactor; $('#v-fac', m).oninput = prev;
+      if ($('#v-mp', m)) {
+        comboSelect($('#v-mp', m), { placeholder: 'Escribí para buscar en Shares…', vacio: 'Ninguna materia prima de Shares coincide. Probá con otra palabra o usá “Sin Shares (nuevo)”.' });
+        $('#v-mp', m).onchange = reFactor;
+        $$('[data-sugmp]', m).forEach(b => b.onclick = () => { const s2 = $('#v-mp', m); s2.value = b.dataset.sugmp; s2.dispatchEvent(new Event('change')); const c = s2.parentElement.querySelector('.combo input'); if (c) c.value = s2.selectedOptions[0]?.dataset.nombre || ''; });
+      }
       $$('#v-u button', m).forEach(b => b.addEventListener('click', reFactor));
       $$('[data-irfac]', m).forEach(a => a.onclick = (e) => { e.preventDefault(); cerrar(); irFactura(a.dataset.irfac); });
       prev();
       $('#v-ok', m).onclick = () => conBoton($('#v-ok', m), async () => {
         const body = { cuit: g.cuit, clave: g.clave, factor: Number($('#v-fac', m).value) };
         if (modo === 'nuevo') body.nuevo = { nombre: $('#v-nom', m).value, rubro: $('#v-rub', m).value, unidad: uNuevo };
+        else if (modo === 'shares') { body.mp_shares_id = Number($('#v-mp', m).value); body.unidad = unidad(); if (!body.mp_shares_id) throw new Error('Elegí la materia prima de Shares.'); }
         else { body.insumo_id = Number($('#v-ins', m).value); if (!body.insumo_id) throw new Error('Elegí el insumo.'); }
         await api('/api/vincular', { method: 'POST', body });
         cerrar(); toast('Vinculado'); S.cnt = null; alTerminar && alTerminar();
@@ -1288,7 +1320,7 @@ async function vistaFactura(el, id) {
     const g = v.grupos.find(x => x.cuit === ren.cuit && x.clave === ren.clave) || { cuit: ren.cuit, clave: ren.clave, proveedor: f.razon_social, descripcion: ren.descripcion, unidad: ren.unidad, n: 1,
       precio_unitario: ren.precio_unitario, ult_unit_ars: ren.cantidad ? ren.importe_ars / ren.cantidad : null, contenido: ren.contenido, unidad_base: ren.unidad_base, nombre_sugerido: ren.nombre_sugerido };
     g.factura_id = null;   // ya está en la factura
-    modalVincular(g, v.insumos, async () => { const h = location.hash; await vistaFactura(el, id); if (location.hash !== h) location.hash = h; });
+    modalVincular(g, v.insumos, async () => { const h = location.hash; await vistaFactura(el, id); if (location.hash !== h) location.hash = h; }, v.mp || []);
   }));
   cargarPdf(`/api/facturas/${f.id}/pdf`);
 }
@@ -2419,7 +2451,7 @@ async function vistaComparar(el) {
         <td class="num" data-orden="${x.dif ?? ''}">${x.dif === null ? '—' : chipVar(x.dif)}</td><td class="num">${x.productos || '—'}</td>
         <td class="num" data-orden="${x.impMax ?? ''}" title="Cuánto cambia el costo del producto más afectado si Shares usara el precio de compra">${x.impMax === null ? '—' : chipVar(x.impMax)}</td></tr>`).join('')}</tbody></table></div>`
       : '<div class="vacio"><span class="grande">Todavía no hay insumos unidos</span>Unilos desde la lista de abajo, desde la ficha de cada insumo o desde “Materias primas de Shares”.</div>'}</div>
-    ${sinUnir.length ? `<div class="panel"><div class="panel-titulo"><h2>Insumos con compras sin unir</h2><span class="small muted">Con una sugerencia por nombre: revisala antes de confirmar</span></div>
+    ${sinUnir.length ? `<div class="panel"><div class="panel-titulo"><h2>Insumos con compras sin unir</h2><span class="small muted">Con una sugerencia por nombre: revisala antes de confirmar</span>${puede('editor') && sinUnir.some(x => x.sug && x.sug.s >= 0.5) ? `<button class="btn btn-chico btn-negro" id="b-ok-todas">${ICO.check}Confirmar las ${sinUnir.filter(x => x.sug && x.sug.s >= 0.5).length} que coinciden bien</button>` : ''}</div>
       <div class="tabla-wrap"><table><thead><tr><th>Insumo</th><th class="num">Última compra</th><th>Sugerencia en Shares</th><th class="num">Costo Shares</th><th></th></tr></thead><tbody>
       ${sinUnir.map(x => `<tr><td><a href="#/insumo/${x.i.id}"><b>${esc(x.i.nombre)}</b></a><small class="sub-celda">${esc(x.i.rubro || '')}</small></td><td class="num">${fmtP(x.i.ult_precio, x.i.unidad)}</td>
         <td class="small">${x.sug ? esc(x.sug.m.denominacion) : '<span class="muted">sin sugerencia</span>'}</td><td class="num">${x.sug ? $$u(x.sug.m.costo) : '—'}</td>
@@ -2427,6 +2459,13 @@ async function vistaComparar(el) {
   irA(el);
   $$('[data-ok]', el).forEach(b => b.onclick = () => conBoton(b, async () => { await guardarUnion(Number(b.dataset.ok), b.dataset.mp, 1); toast('Unido'); vistaComparar(el); }));
   $$('[data-elegir]', el).forEach(b => b.onclick = () => modalUnirDesdeInsumo(R.ins.find(i => String(i.id) === b.dataset.elegir)));
+  // 1.11.0: arreglo de lo viejo de una vez: las sugerencias con buena coincidencia de nombre
+  const bt = $('#b-ok-todas', el); if (bt) bt.onclick = () => conBoton(bt, async () => {
+    const lista = sinUnir.filter(x => x.sug && x.sug.s >= 0.5);
+    if (!await confirmar(`Se unen ${lista.length} insumos con la materia prima de Shares sugerida (equivalencia 1 a 1). Después podés corregir cualquiera desde su ficha. ¿Seguimos?`)) return;
+    for (const x of lista) await api('/api/insumos/' + x.i.id, { method: 'PUT', body: { codigo_shares: String(x.sug.m.id), shares_factor: 1 } });
+    await cargarRecetas(true); toast(`${lista.length} insumos unidos con Shares`); vistaComparar(el);
+  });
   const bs = $('#b-simreal'); if (bs) bs.onclick = () => { sessionStorage.setItem('sim_cambios', JSON.stringify(cambiosPreciosReales())); sessionStorage.setItem('sim_general', ''); location.hash = '#/simulador'; };
 }
 // Todas las materias primas unidas, al precio de su última compra

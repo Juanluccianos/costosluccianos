@@ -1128,3 +1128,7 @@ html, body { touch-action: manipulation; }
   table.tcelu > tbody > tr > td > div, table.tcelu > tbody > tr > td > small, table.tcelu > tbody > tr > td > p { flex: 1 1 100%; }
   table.tcelu > tbody > tr > td > * { min-width: 0; }
 }
+/* 1.11.0: vincular directo contra las materias primas de Shares */
+.tabla-vinc .vp-shares { font: 700 10.5px var(--sans); text-transform: uppercase; letter-spacing: .5px; color: var(--accent-ink, var(--accent)); background: var(--accent-soft); border-radius: var(--r-pill); padding: 1px 7px; margin-left: 6px; }
+.v-sug-mp { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.v-sug-mp .btn { max-width: 100%; white-space: normal; text-align: left; }
