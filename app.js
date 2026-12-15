@@ -51,6 +51,7 @@ try { S.token = localStorage.getItem('costos_token'); } catch { /* sin storage *
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+const plu = (n, uno, varios) => `${n} ${Number(n) === 1 ? uno : varios}`;   // plurales: "1 factura", "3 facturas"
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const NIVEL = { consulta: 1, editor: 2, admin: 3 };
 const puede = (rol) => S.user && NIVEL[S.user.rol] >= NIVEL[rol];
@@ -767,11 +768,11 @@ async function vistaInicio(el) {
     <div class="r"><b>${fmtP(i.ult_precio, i.unidad)}</b>${chipVar(i.var_ant, { titulo: 'Contra la compra anterior al mismo proveedor' })}</div></li>`;
   el.innerHTML = `<div class="encabezado"><div><h1>${saludo}, ${esc(String(S.user.nombre).split(' ')[0])}</h1><p>Precios de las materias primas, leídos de las facturas de proveedores.</p></div>
       ${puede('editor') ? `<div class="acciones"><button class="btn" id="b-sync">${ICO.refresh}Sincronizar ahora</button></div>` : ''}</div>
-    ${cola ? `<div class="panel panel-pad progreso-lectura"><div class="pl-t"><b>${ICO.sparkle}Leyendo el historial de facturas</b><span class="muted small">${leidas} de ${total} leídas · ${cola} en cola · se leen solas, más rápido cuando Google no está cargado</span></div>
+    ${cola ? `<div class="panel panel-pad progreso-lectura"><div class="pl-t"><b>${ICO.sparkle}Leyendo el historial de facturas</b><span class="muted small">${leidas} de ${total} leídas · ${cola} en cola · se leen automáticamente, más rápido cuando Google no está cargado</span></div>
       <div class="pl-barra"><span style="width:${total ? Math.round(leidas / total * 100) : 0}%"></span></div></div>` : ''}
     <div class="kpis">
-      <a class="kpi ${t.alertas_sin_ver ? 'alerta' : ''}" href="#/alertas"><div class="et">Alertas sin ver</div><div class="val">${t.alertas_sin_ver}</div><div class="sub">${t.alertas_por_tipo?.suba ? `${t.alertas_por_tipo.suba} suba(s)` : 'Sin subas nuevas'}${t.alertas_por_tipo?.mas_caro ? ` · ${t.alertas_por_tipo.mas_caro} más caro(s)` : ''}</div></a>
-      <a class="kpi ${t.vincular_grupos ? 'aviso' : ''}" href="#/vincular"><div class="et">Para vincular</div><div class="val">${t.vincular_grupos}</div><div class="sub">${t.vincular_renglones} renglón(es) sin insumo</div></a>
+      <a class="kpi ${t.alertas_sin_ver ? 'alerta' : ''}" href="#/alertas"><div class="et">Alertas sin ver</div><div class="val">${t.alertas_sin_ver}</div><div class="sub">${t.alertas_por_tipo?.suba ? `${plu(t.alertas_por_tipo.suba, 'suba', 'subas')}` : 'Sin subas nuevas'}${t.alertas_por_tipo?.mas_caro ? ` · ${plu(t.alertas_por_tipo.mas_caro, 'precio más caro', 'precios más caros')}` : ''}</div></a>
+      <a class="kpi ${t.vincular_grupos ? 'aviso' : ''}" href="#/vincular"><div class="et">Para vincular</div><div class="val">${t.vincular_grupos}</div><div class="sub">${plu(t.vincular_renglones, 'renglón', 'renglones')} sin insumo</div></a>
       <a class="kpi" href="#/insumos"><div class="et">Insumos seguidos</div><div class="val">${t.insumos}</div><div class="sub">${t.insumos_con_precio || 0} con precio</div></a>
       <a class="kpi" href="#/facturas"><div class="et">Facturas leídas</div><div class="val">${leidas}</div><div class="sub">${F.revisar ? `${F.revisar} no cierran · ` : ''}${cola ? `${cola} en cola` : 'al día'}</div></a>
     </div>
@@ -789,7 +790,7 @@ async function vistaInicio(el) {
         ${t.subas.length ? `<ul class="feed">${t.subas.map(filaIns).join('')}</ul>` : '<div class="vacio">Todavía no hay subas para mostrar.</div>'}
         ${t.bajas.length ? `<div class="panel-titulo sub-tit"><h3>Bajaron</h3></div><ul class="feed">${t.bajas.map(filaIns).join('')}</ul>` : ''}</div>
     </div>
-    <p class="small muted" style="margin-top:14px">Última sincronización con la app de facturas: ${t.ultima_sync ? fmtFH(t.ultima_sync + 'Z') : 'todavía no'} · Se actualiza sola cada 10 minutos.</p>`;
+    <p class="small muted" style="margin-top:14px">Última sincronización con la app de facturas: ${t.ultima_sync ? fmtFH(t.ultima_sync + 'Z') : 'todavía no'} · Se actualiza automáticamente cada 10 minutos.</p>`;
   $$('[data-ins]', el).forEach(li => { li.onclick = () => { location.hash = '#/insumo/' + li.dataset.ins; }; li.onkeydown = (e) => { if (e.key === 'Enter') li.click(); }; });
   $$('li[data-href]', el).forEach(li => { li.onclick = () => { location.hash = li.dataset.href; }; li.onkeydown = (e) => { if (e.key === 'Enter') li.click(); }; });
   const bs = $('#b-sync'); if (bs) bs.onclick = () => conBoton(bs, sincronizarAhora);
@@ -977,13 +978,13 @@ async function vistaInsumo(el, id) {
   const desde = new Date(Date.now() - dias * 864e5).toISOString().slice(0, 10);
   const vigentes = provs.filter(p => p.ultimo.fecha >= desde);
   const minVig = vigentes.length ? Math.min(...vigentes.map(p => p.ultimo.precio)) : null;
-  el.innerHTML = `<div class="encabezado"><div><h1>${esc(i.nombre)}</h1><p>${esc(i.rubro || 'Sin rubro')} · precio por ${esc(UNI[u])}, neto sin IVA · ${i.compras || 0} compra(s)${i.activo ? '' : ' · <b>inactivo</b>'}</p></div>
+  el.innerHTML = `<div class="encabezado"><div><h1>${esc(i.nombre)}</h1><p>${esc(i.rubro || 'Sin rubro')} · precio por ${esc(UNI[u])}, neto sin IVA · ${plu(i.compras || 0, 'compra', 'compras')}${i.activo ? '' : ' · <b>inactivo</b>'}</p></div>
       ${puede('editor') ? `<div class="acciones"><button class="btn" id="b-unir">${ICO.merge}Unir con otro</button><button class="btn btn-negro" id="b-edit">${ICO.pencil}Editar</button></div>` : ''}</div>
     <div class="kpis">
       <div class="kpi"><div class="et">Último precio</div><div class="val">${fmtP(i.ult_precio, u)}</div><div class="sub">${fmtF(i.ult_fecha)} · ${esc(i.ult_proveedor || '—')}</div></div>
       <div class="kpi"><div class="et">vs. compra anterior</div><div class="val">${chipVar(i.var_ant)}</div><div class="sub">${i.ant_precio ? `${fmtP(i.ant_precio, u)} el ${fmtF(i.ant_fecha)} (mismo proveedor)` : 'Sin compra anterior del mismo proveedor'}</div></div>
       <div class="kpi"><div class="et">vs. promedio ${dias} días</div><div class="val">${chipVar(i.var_prom)}</div><div class="sub">${i.prom_precio ? `Promedio ponderado ${fmtP(i.prom_precio, u)}` : 'Sin compras para promediar'}</div></div>
-      <div class="kpi"><div class="et">Comprado · ${dias} días</div><div class="val">${i.cantidad_periodo ? fmtCant.format(i.cantidad_periodo) + ' ' + esc(UNI_C[u]) : '—'}</div><div class="sub">${i.proveedores || 0} proveedor(es) en el período</div></div>
+      <div class="kpi"><div class="et">Comprado · ${dias} días</div><div class="val">${i.cantidad_periodo ? fmtCant.format(i.cantidad_periodo) + ' ' + esc(UNI_C[u]) : '—'}</div><div class="sub">${plu(i.proveedores || 0, 'proveedor', 'proveedores')} en el período</div></div>
     </div>
     <div id="sh-panel"></div>
     <div class="panel"><div class="panel-titulo"><h2>Precio por ${esc(UNI[u])} en el tiempo</h2><div class="leyenda" id="leyenda"></div></div>
@@ -1074,7 +1075,7 @@ async function vistaVincular(el) {
   const ed = puede('editor');
   const sel = new Set();   // índices de r.grupos marcados para "no son insumos"
   const provs = [...new Set(r.grupos.map(g => g.proveedor))].sort((a, b) => String(a).localeCompare(String(b), 'es'));
-  el.innerHTML = `<div class="encabezado"><div><h1>Para vincular</h1><p>Descripciones nuevas de las facturas. Decí una vez qué insumo es cada una y cuánto trae: después se reconocen solas.</p></div></div>
+  el.innerHTML = `<div class="encabezado"><div><h1>Para vincular</h1><p>Descripciones nuevas de las facturas. Indicá una vez qué insumo es cada una y cuánto trae: después se reconocen automáticamente.</p></div></div>
     <div class="panel"><div class="cola-bar"><label class="campo-buscar">${ICO.search}<input id="q" placeholder="Descripción o proveedor"></label>
       <select id="f-prov" style="max-width:260px"><option value="">Todos los proveedores</option>${provs.map(p => `<option>${esc(p)}</option>`).join('')}</select></div>
       ${ed ? `<div class="barra-sel" id="barra-sel" hidden><span id="sel-n"></span><button class="btn btn-chico" id="sel-limpiar">Desmarcar</button><button class="btn btn-rojo btn-chico" id="sel-ign">${ICO.x}No son insumos</button></div>` : ''}
@@ -1167,7 +1168,7 @@ function modalVincular(g, insumos, alTerminar, mps = []) {
   const rubros = [...new Set([...RUBROS_BASE, ...(S.rubros || [])])];
   const unit = g.ult_unit_ars || (g.cantidad ? g.importe_ars / g.cantidad : null);   // $ por unidad facturada de la última compra (en pesos)
   modal(`<h2>Vincular descripción</h2>
-    <p class="muted" style="margin-bottom:14px"><b>${esc(g.proveedor)}</b><br><span class="desc-fac">${esc(g.descripcion)}</span><br>${g.n} compra(s) · ${$$m(g.precio_unitario)} por ${esc(unidadMostrar(g.unidad, factorSugerido(g, sugIns?.unidad || g.unidad_base || 'kg'), null, g.descripcion))}${g.factura_id ? ` · <a href="#/factura/${g.factura_id}" data-irfac="${g.factura_id}">ver factura</a>` : ''}</p>
+    <p class="muted" style="margin-bottom:14px"><b>${esc(g.proveedor)}</b><br><span class="desc-fac">${esc(g.descripcion)}</span><br>${plu(g.n, 'compra', 'compras')} · ${$$m(g.precio_unitario)} por ${esc(unidadMostrar(g.unidad, factorSugerido(g, sugIns?.unidad || g.unidad_base || 'kg'), null, g.descripcion))}${g.factura_id ? ` · <a href="#/factura/${g.factura_id}" data-irfac="${g.factura_id}">ver factura</a>` : ''}</p>
     <div class="seg" id="v-modo">${mps.length ? `<button type="button" data-m="shares" class="${modoIni === 'shares' ? 'on' : ''}">De Shares</button>` : ''}<button type="button" data-m="existente" class="${modoIni === 'existente' ? 'on' : ''}">Insumo de la app</button><button type="button" data-m="nuevo" class="${modoIni === 'nuevo' ? 'on' : ''}">Sin Shares (nuevo)</button></div>
     ${mps.length ? `<div id="v-shares"><div class="campo"><label>Materia prima de Shares</label>${sugMp.length ? `<div class="chips v-sug-mp">${sugMp.map(x => `<button type="button" class="btn btn-chico" data-sugmp="${x.m.id}">${esc(x.m.denominacion)}</button>`).join('')}</div>` : ''}
       <select id="v-mp"><option value="">Elegí…</option>${mps.map(m => `<option value="${m.id}" data-nombre="${esc(m.denominacion)}" data-extra="${m.id} · ${esc($$u(m.costo))}${insDeMp.has(m.id) ? ' · ya tiene compras' : ''}" ${m.id === mpIni ? 'selected' : ''}>${esc(m.denominacion)}</option>`).join('')}</select>
@@ -1254,7 +1255,7 @@ async function vistaFacturas(el) {
         <td class="num">${$$mon(f.neto, f.moneda)}${f.descuento_pct ? `<small class="sub-celda txt-pos">bonif. general ${dec(f.descuento_pct)} %</small>` : ''}</td>
         <td class="num">${f.n_renglones || '—'}${f.n_renglones ? `<small class="sub-celda">${f.n_vinculados === f.n_renglones ? 'todos vinculados' : `${f.n_renglones - f.n_vinculados} sin vincular`}</small>` : ''}</td>
         <td>${badgeLectura(f.lectura)}${f.lectura_motivo && f.lectura !== 'ok' ? `<small class="sub-celda motivo-rech">${esc(f.lectura_motivo)}</small>` : ''}</td></tr>`).join('')
-      : `<tr><td colspan="6" class="vacio">${lectura || mes || $('#q').value ? 'Nada coincide con el filtro.' : '<span class="grande">Todavía no hay facturas</span>Se traen solas de la app de facturas cada 10 minutos.'}</td></tr>`;
+      : `<tr><td colspan="6" class="vacio">${lectura || mes || $('#q').value ? 'Nada coincide con el filtro.' : '<span class="grande">Todavía no hay facturas</span>Se importan automáticamente de la app de facturas cada 10 minutos.'}</td></tr>`;
     $$('#tb tr[data-id]').forEach(tr => tr.onclick = () => irFactura(tr.dataset.id));
   };
   let t0; $('#q').oninput = () => { clearTimeout(t0); t0 = setTimeout(cargar, 300); };
@@ -1294,7 +1295,7 @@ async function vistaFactura(el, id) {
         ${puede('editor') && !['espera', 'pendiente', 'leyendo'].includes(f.lectura) ? `<div class="acciones" style="margin-top:12px"><button class="btn btn-negro" id="mf-re">${ICO.sparkle}Volver a leer</button></div>` : ''}
       </section>
       <section class="panel">
-        <div class="panel-titulo"><h2>Renglones leídos</h2><span class="small muted">${prods.length} renglón(es)</span></div>
+        <div class="panel-titulo"><h2>Renglones leídos</h2><span class="small muted">${plu(prods.length, 'renglón', 'renglones')}</span></div>
         <div class="tabla-wrap"><table class="sin-orden tabla-ren"><thead><tr><th>Descripción</th><th class="num">Cantidad</th><th class="num">Precio unit.</th><th class="num">Importe</th></tr></thead><tbody>
         ${prods.length ? prods.map(r => `<tr class="${r.ignorado ? 'inactivo' : ''}">
           <td><span class="desc-fac">${esc(r.descripcion)}</span>${r.codigo ? `<small class="sub-celda mono">Cód. ${esc(r.codigo)}</small>` : ''}
@@ -1310,7 +1311,7 @@ async function vistaFactura(el, id) {
   </div>`;
   const br = $('#mf-re'); if (br) br.onclick = () => conBoton(br, async () => {
     const r = await api(`/api/facturas/${f.id}/releer`, { method: 'POST' });
-    toast(`Leída de nuevo: ${r.renglones} renglón(es)`); router();
+    toast(`Leída de nuevo: ${plu(r.renglones, 'renglón', 'renglones')}`); router();
   });
   // Vincular un renglón sin salir de la factura (con el PDF a la vista)
   $$('[data-vinc-ren]', el).forEach(b => b.onclick = () => conBoton(b, async () => {
@@ -1546,15 +1547,15 @@ async function adminSalud(el) {
   if (er && (!pt || er.at > pt.at)) avisosRec.push(`Último error (${fmtFH(er.at)}): ${esc(er.error)}`);
   el.innerHTML = saludHtml([
     { titulo: 'Conexiones', filas: [
-      { ok: s.gemini && !s.gemini_saturado, t: 'Lectura con IA', det: 'Lee los renglones de las facturas · gasto y modelos en la pestaña IA', accion: `${probar('gemini')}<button class="btn btn-chico" data-ir-ia>Ver IA</button>`, err: s.gemini_saturado ? `En pausa desde las ${esc(fmtFH(s.gemini_saturado + 'Z'))}: se reintenta sola` : '' },
+      { ok: s.gemini && !s.gemini_saturado, t: 'Lectura con IA', det: 'Lee los renglones de las facturas · gasto y modelos en la pestaña IA', accion: `${probar('gemini')}<button class="btn btn-chico" data-ir-ia>Ver IA</button>`, err: s.gemini_saturado ? `En pausa desde las ${esc(fmtFH(s.gemini_saturado + 'Z'))}: se reintenta automáticamente` : '' },
       { ok: s.facturas_binding && s.costos_secret, t: 'App de Facturas', det: 'De ahí salen las facturas de materia prima', accion: probar('facturas'), err: !(s.facturas_binding && s.costos_secret) ? `Falta ${!s.facturas_binding ? 'la conexión FACTURAS' : 'la clave COSTOS_SECRET'} en el Worker` : '' },
       { ok: rc.shares, t: 'Shares', det: 'Recetas y costos', accion: probar('shares'), err: rc.shares ? '' : 'Faltan SHARES_USERNAME y SHARES_PASSWORD en el Worker' },
     ] },
     { titulo: 'Datos', filas: [
-      { ok: !!s.ultima_sync, t: 'Facturas traídas', det: s.ultima_sync ? `Última vez ${fmtFH(s.ultima_sync + 'Z')} · hasta la #${esc(s.cursor || 0)} · se traen solas cada 10 minutos` : 'Todavía no corrió (corre sola cada 10 minutos)' },
-      { ok: recOk, t: 'Recetas de Shares', det: `${pt ? `${pt.cantidad} productos` : 'Productos: todavía no'} · ${bs ? `${bs.cantidad} bases` : 'bases: todavía no'} · ${rc.materias_primas || 0} materias primas${pt ? ` · traídas ${fmtFH(pt.at)}` : ''} · se traen solas a las 6${rc.costos_distintos ? ` · <b>${rc.costos_distintos} con costos distintos entre recetas</b>` : ''}`,
+      { ok: !!s.ultima_sync, t: 'Facturas traídas', det: s.ultima_sync ? `Última vez ${fmtFH(s.ultima_sync + 'Z')} · hasta la #${esc(s.cursor || 0)} · se importan automáticamente cada 10 minutos` : 'Todavía no corrió (corre automáticamente cada 10 minutos)' },
+      { ok: recOk, t: 'Recetas de Shares', det: `${pt ? `${pt.cantidad} productos` : 'Productos: todavía no'} · ${bs ? `${bs.cantidad} bases` : 'bases: todavía no'} · ${rc.materias_primas || 0} materias primas${pt ? ` · traídas ${fmtFH(pt.at)}` : ''} · se importan automáticamente a las 6${rc.costos_distintos ? ` · <b>${rc.costos_distintos} con costos distintos entre recetas</b>` : ''}`,
         accion: `${puede('editor') ? `<button class="btn btn-chico" id="b-rec">${ICO.refresh}Traer ahora</button>` : ''}${puede('admin') && rc.shares ? `<button class="btn btn-chico" id="b-ctrl">${ICO.check}Controlar</button>` : ''}`, err: avisosRec.join('<br>') },
-      { ok: true, t: 'Insumos', det: `${s.insumos} insumo(s) · ${s.vinculos} descripción(es) vinculada(s) · ${s.renglones} renglón(es) leído(s)` },
+      { ok: true, t: 'Insumos', det: `${plu(s.insumos, 'insumo', 'insumos')} · ${plu(s.vinculos, 'descripción vinculada', 'descripciones vinculadas')} · ${plu(s.renglones, 'renglón leído', 'renglones leídos')}` },
     ] },
   ], `Versión ${esc(s.version)}`);
   const bct = $('#b-ctrl', el); if (bct) bct.onclick = () => controlShares();
@@ -1644,7 +1645,7 @@ function excelControl(res) {
 const PASOS_GUIA_C = [
   ['doc', 'Llegan las facturas', 'Cada 10 minutos la app trae de Facturas de proveedores las facturas de materia prima ya confirmadas (listas o cargadas en Shares).'],
   ['sparkle', 'Se leen los renglones', 'La IA lee cada renglón: descripción, cantidad, unidad, precio, bonificación e importe. Todo neto, sin IVA.'],
-  ['link', 'Vinculás una vez', 'La primera vez que aparece una descripción de un proveedor decís qué insumo es y cuánto trae. Después se reconoce sola.'],
+  ['link', 'Vinculás una vez', 'La primera vez que aparece una descripción de un proveedor decís qué insumo es y cuánto trae. Después se reconoce automáticamente.'],
   ['chart', 'Precio y alertas', 'Cada compra queda como $ por kg, litro o unidad. Si un proveedor sube, se paga más que el promedio u otro vende más barato, hay alerta.'],
   ['balanza', 'Contra Shares', 'Una vez por día se traen las recetas de Shares. Cada insumo unido compara el costo que usa Shares con lo que realmente se pagó.'],
 ];
@@ -1680,7 +1681,7 @@ async function vistaGuia(el) {
 
     <div class="dos">
       <div class="panel"><div class="panel-titulo"><h2>Recetas de Shares</h2></div><div class="panel-pad guia-txt">
-        <p><b>Se traen solas</b> una vez por día, desde las 6 de la mañana. Si necesitás lo último: Configuración → Salud → <b>Traer ahora</b>.</p>
+        <p><b>Se importan automáticamente</b> una vez por día, desde las 6 de la mañana. Si necesitás lo último: Configuración → Salud → <b>Traer ahora</b>.</p>
         <p><b>Costo total</b> = materia prima y bases + costo indirecto del rubro + packaging, por unidad del producto, como lo calcula Shares.</p>
         <p><b>Abierto a materia prima:</b> Shares informa una base como un insumo más. La app la abre en sus materias primas (y las bases de esas bases) para ver el peso real de cada una.</p>
         <p><b>Evolución:</b> Shares solo da el costo de hoy. La app guarda un registro cada vez que cambia, desde el primer día que se trajeron las recetas.</p></div></div>
@@ -1762,7 +1763,7 @@ async function adminConfig(el) {
   const fila = (it) => `<div class="cfg-row" data-fila="${it.k}"><div><div class="t">${esc(it.t)} ${igual(it.k) || it.tipo === 'switch' ? '' : `<button class="btn-link small" data-reset="${it.k}">volver al original</button>`}</div><div class="d">${esc(it.d)}</div></div>
     <div class="cfg-ctrl">${control(it)}</div></div>`;
   el.innerHTML = `${CFG_UI.map(sec => `<section class="cfg-sec"><h3 class="cfg-h">${ICO[sec.ico]}${esc(sec.t)}</h3><div class="panel">${sec.items.map(fila).join('')}</div></section>`).join('')}
-    <p class="small muted" style="margin-top:14px">Los cambios se guardan solos y quedan en Auditoría. Los mapeos técnicos de Shares no se tocan desde acá: se cambian con una versión nueva de la app.</p>`;
+    <p class="small muted" style="margin-top:14px">Los cambios se guardan automáticamente y quedan en Auditoría. Los mapeos técnicos de Shares no se tocan desde acá: se cambian con una versión nueva de la app.</p>`;
   const recargar = () => adminConfig(el);
 
   $$('[data-sw]', el).forEach(c => c.onchange = async () => {
