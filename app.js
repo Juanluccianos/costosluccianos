@@ -828,7 +828,9 @@ async function vistaAlertas(el) {
         <td>${a.vista ? `<small class="muted">Vista</small>` : `<button class="btn btn-chico" data-vista="${a.id}" title="Marcar como vista">${ICO.check}Vista</button>`}</td></tr>`).join('')
       : `<tr><td colspan="7" class="vacio">${qa ? 'Ninguna alerta coincide con la búsqueda.' : ver === 'sin_ver' ? '<span class="grande">Nada nuevo</span>No hay alertas sin ver.' : 'No hay alertas.'}</td></tr>`;
     $$('#tb tr[data-ins]').forEach(tr => tr.onclick = (e) => { if (e.target.closest('button')) return; location.hash = '#/insumo/' + tr.dataset.ins; });
-    $$('[data-vista]').forEach(b => b.onclick = () => conBoton(b, async () => { await api('/api/alertas/vistas', { method: 'POST', body: { ids: [Number(b.dataset.vista)] } }); S.cnt = null; contadores(); cargar(); }));
+    $$('[data-vista]').forEach(b => b.onclick = () => { const id = Number(b.dataset.vista);
+      const tr = b.closest('tr'); if (ver === 'sin_ver') tr?.remove(); else b.outerHTML = '<small class="muted">Vista</small>';
+      api('/api/alertas/vistas', { method: 'POST', body: { ids: [id] } }).then(() => { S.cnt = null; contadores(); }).catch(e => { toast('No se guardó: ' + e.message, true); cargar(); }); });
   };
   $$('#seg-ver button').forEach(b => b.onclick = () => { ver = b.dataset.v; sessionStorage.setItem('al_ver', ver); $$('#seg-ver button').forEach(x => x.classList.toggle('on', x === b)); cargar(); });
   let tq; $('#q-al').oninput = () => { clearTimeout(tq); tq = setTimeout(cargar, 250); };
@@ -1097,7 +1099,7 @@ async function vistaVincular(el) {
   };
   const pintar = () => {
     const q = normQ($('#q').value);
-    const lista = r.grupos.filter(g => (!prov || g.proveedor === prov) && (!q || normQ(g.descripcion + ' ' + g.proveedor + ' ' + (g.codigo || '')).includes(q)));
+    const lista = r.grupos.filter(g => !g._fuera && (!prov || g.proveedor === prov) && (!q || normQ(g.descripcion + ' ' + g.proveedor + ' ' + (g.codigo || '')).includes(q)));
     // Agrupado por proveedor (el que más se compró primero): el nombre del proveedor no se repite en cada renglón
     const porProv = new Map();
     for (const g of lista) { const x = porProv.get(g.cuit) || { cuit: g.cuit, proveedor: g.proveedor, items: [], total: 0 }; x.items.push(g); x.total += g.importe_ars || 0; porProv.set(g.cuit, x); }
@@ -1133,26 +1135,32 @@ async function vistaVincular(el) {
     $$('#tb tr[data-fac]').forEach(tr => tr.onclick = (e) => { if (e.target.closest('button')) return; e.preventDefault(); irFactura(tr.dataset.fac); });
     $$('#tb [data-irfac]').forEach(a => a.onclick = (e) => { e.preventDefault(); e.stopPropagation(); irFactura(a.dataset.irfac); });
     $$('[data-v]').forEach(b => b.onclick = () => modalVincular(r.grupos[b.dataset.v], r.insumos, () => router(), r.mp || []));
-    $$('[data-ok]').forEach(b => b.onclick = () => conBoton(b, async () => {
+    // 1.11.2: la fila sale de la lista al instante; se guarda por detrás y, si falla, se avisa y se recarga
+    const quitarYGuardar = (keys, body, ok) => {
+      keys.forEach(k => { sel.delete(k); if (r.grupos[k]) r.grupos[k]._fuera = true; });
+      toast(ok); S.cnt = null; pintar();
+      api('/api/vincular', { method: 'POST', body }).then(() => { contadores(); }).catch(e => { keys.forEach(k => { if (r.grupos[k]) r.grupos[k]._fuera = false; }); pintar(); toast('No se guardó: ' + e.message, true); });
+    };
+    $$('[data-ok]').forEach(b => b.onclick = () => {
       const g = r.grupos[b.dataset.ok], s = sugerencia(g);
-      await api('/api/vincular', { method: 'POST', body: { cuit: g.cuit, clave: g.clave, factor: s.factor, ...(s.ins ? { insumo_id: s.ins.id } : s.mp ? { mp_shares_id: s.mp.id, unidad: s.u } : { nuevo: { nombre: s.nombre, unidad: s.u, rubro: '' } }) } });
-      toast(`Vinculado a ${s.nombre}`); S.cnt = null; await vistaVincular(el);
-    }));
-    $$('[data-ign]').forEach(b => b.onclick = () => conBoton(b, async () => {
+      quitarYGuardar([Number(b.dataset.ok)], { cuit: g.cuit, clave: g.clave, factor: s.factor, ...(s.ins ? { insumo_id: s.ins.id } : s.mp ? { mp_shares_id: s.mp.id, unidad: s.u } : { nuevo: { nombre: s.nombre, unidad: s.u, rubro: '' } }) }, `Vinculado a ${s.nombre}`);
+    });
+    $$('[data-ign]').forEach(b => b.onclick = () => {
       const g = r.grupos[b.dataset.ign];
-      await api('/api/vincular', { method: 'POST', body: { cuit: g.cuit, clave: g.clave, ignorar: true } });
-      toast('Marcado como “no es insumo”'); S.cnt = null; await vistaVincular(el);
-    }));
+      quitarYGuardar([Number(b.dataset.ign)], { cuit: g.cuit, clave: g.clave, ignorar: true }, 'Marcado como “no es insumo”');
+    });
   };
   $('#q').oninput = pintar;
   $('#f-prov').onchange = () => { prov = $('#f-prov').value; pintar(); };
   if (ed) {
     $('#sel-limpiar').onclick = () => { sel.clear(); pintar(); };
-    $('#sel-ign').onclick = () => conBoton($('#sel-ign'), async () => {
-      const gs = [...sel].map(k => r.grupos[k]).filter(Boolean);
-      await api('/api/vincular', { method: 'POST', body: { ignorar: true, grupos: gs.map(g => ({ cuit: g.cuit, clave: g.clave })) } });
-      toast(gs.length === 1 ? 'Marcada como “no es insumo”' : `${gs.length} descripciones marcadas como “no es insumo”`); S.cnt = null; await vistaVincular(el);
-    });
+    $('#sel-ign').onclick = () => {
+      const ks = [...sel], gs = ks.map(k => r.grupos[k]).filter(Boolean);
+      const body = { ignorar: true, grupos: gs.map(g => ({ cuit: g.cuit, clave: g.clave })) };
+      ks.forEach(k => { if (r.grupos[k]) r.grupos[k]._fuera = true; }); sel.clear(); S.cnt = null;
+      toast(gs.length === 1 ? 'Marcada como “no es insumo”' : `${gs.length} descripciones marcadas como “no es insumo”`); pintar();
+      api('/api/vincular', { method: 'POST', body }).then(() => contadores()).catch(e => { ks.forEach(k => { if (r.grupos[k]) r.grupos[k]._fuera = false; }); pintar(); toast('No se guardó: ' + e.message, true); });
+    };
   }
   pintar();
   contadores();
@@ -2458,14 +2466,23 @@ async function vistaComparar(el) {
         <td class="small">${x.sug ? esc(x.sug.m.denominacion) : '<span class="muted">sin sugerencia</span>'}</td><td class="num">${x.sug ? $$u(x.sug.m.costo) : '—'}</td>
         <td class="acciones">${puede('editor') ? `${x.sug ? `<button class="btn btn-chico btn-negro" data-ok="${x.i.id}" data-mp="${x.sug.m.id}">Confirmar</button>` : ''}<button class="btn btn-chico" data-elegir="${x.i.id}">Elegir</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
   irA(el);
-  $$('[data-ok]', el).forEach(b => b.onclick = () => conBoton(b, async () => { await guardarUnion(Number(b.dataset.ok), b.dataset.mp, 1); toast('Unido'); vistaComparar(el); }));
+  $$('[data-ok]', el).forEach(b => b.onclick = () => { b.closest('tr')?.remove(); toast('Unido');
+    guardarUnion(Number(b.dataset.ok), b.dataset.mp, 1).then(() => { if (location.hash.startsWith('#/comparar')) vistaComparar(el); }).catch(e => { toast('No se unió: ' + e.message, true); vistaComparar(el); }); });
   $$('[data-elegir]', el).forEach(b => b.onclick = () => modalUnirDesdeInsumo(R.ins.find(i => String(i.id) === b.dataset.elegir)));
   // 1.11.0: arreglo de lo viejo de una vez: las sugerencias con buena coincidencia de nombre
   const bt = $('#b-ok-todas', el); if (bt) bt.onclick = () => conBoton(bt, async () => {
     const lista = sinUnir.filter(x => x.sug && x.sug.s >= 0.5);
     if (!await confirmar(`Se unen ${lista.length} insumos con la materia prima de Shares sugerida (equivalencia 1 a 1). Después podés corregir cualquiera desde su ficha. ¿Seguimos?`)) return;
-    for (const x of lista) await api('/api/insumos/' + x.i.id, { method: 'PUT', body: { codigo_shares: String(x.sug.m.id), shares_factor: 1 } });
-    await cargarRecetas(true); toast(`${lista.length} insumos unidos con Shares`); vistaComparar(el);
+    // 1.11.2: las filas salen al instante y se unen por detrás
+    lista.forEach(x => $(`[data-ok="${x.i.id}"]`, el)?.closest('tr')?.remove());
+    toast(`Uniendo ${plu(lista.length, 'insumo', 'insumos')} con Shares en segundo plano`);
+    (async () => {
+      let mal = 0;
+      for (const x of lista) await api('/api/insumos/' + x.i.id, { method: 'PUT', body: { codigo_shares: String(x.sug.m.id), shares_factor: 1 } }).catch(() => { mal++; });
+      await cargarRecetas(true).catch(() => null);
+      toast(mal ? `${plu(lista.length - mal, 'insumo unido', 'insumos unidos')} · ${mal} no se pudieron unir` : `${plu(lista.length, 'insumo unido', 'insumos unidos')} con Shares`, !!mal);
+      if (location.hash.startsWith('#/comparar')) vistaComparar(el);
+    })();
   });
   const bs = $('#b-simreal'); if (bs) bs.onclick = () => { sessionStorage.setItem('sim_cambios', JSON.stringify(cambiosPreciosReales())); sessionStorage.setItem('sim_general', ''); location.hash = '#/simulador'; };
 }
