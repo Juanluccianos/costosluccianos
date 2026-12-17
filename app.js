@@ -253,6 +253,31 @@ const rapidaEnCurso = new Set();
 let rapidaRedibujo = null;
 function rapidaClave(path) { let u = ''; try { u = localStorage.getItem('herr_uid') || ''; } catch (e) { /* sin storage */ } return 'rapida:' + u + ':' + path; }
 function rapidaGuardar(k, d) { try { localStorage.setItem(k, JSON.stringify({ at: Date.now(), data: d })); } catch (e) { /* sin lugar: se ignora */ } }
+// ---------------------------------------------------------------------------
+//  Personas: nombre y apellido (como está cargado en el portal) en vez del mail. Se guarda en el
+//  navegador para que las pantallas abran al instante y se renueva por atrás al entrar.
+// ---------------------------------------------------------------------------
+const PERSONAS_K = 'personas_v1:' + location.host;
+let PERSONAS = (() => { try { return JSON.parse(localStorage.getItem(PERSONAS_K) || '{}') || {}; } catch (e) { return {}; } })();
+function persona(x) {
+  const s = String(x ?? '').trim();
+  if (!s) return '';
+  if (!s.includes('@')) return s === 'sistema' ? 'Sistema' : s;
+  const e = s.toLowerCase().replace(/#reemplazado-\d+$/, '');
+  if (PERSONAS[e]) return PERSONAS[e];
+  const yo = S.user;
+  if (yo && String(yo.email || '').toLowerCase() === e && yo.nombre && !String(yo.nombre).includes('@')) return yo.nombre;
+  return e.split('@')[0];
+}
+function cargarPersonas(alCambiar) {
+  return api('/api/personas').then(r => {
+    const nuevo = (r && r.personas) || {};
+    const cambio = JSON.stringify(nuevo) !== JSON.stringify(PERSONAS);
+    PERSONAS = nuevo;
+    try { localStorage.setItem(PERSONAS_K, JSON.stringify(nuevo)); } catch (e) { /* sin lugar */ }
+    if (cambio && alCambiar) alCambiar();
+  }).catch(() => null);
+}
 async function api(path, opts = {}) {
   // Multi-país: con una sociedad de afuera elegida, todo se pide para esa sociedad
   if (S.soc && S.soc !== 'ARGENTINA' && /^\/api\//.test(path) && !/^\/api\/(yo|logout)(\/|$)/.test(path) && !/[?&]soc=/.test(path)) path += (path.includes('?') ? '&' : '?') + 'soc=' + encodeURIComponent(S.soc);
@@ -728,6 +753,8 @@ async function iniciar() {
     let g = null; try { g = localStorage.getItem('costos_soc'); } catch { /* sin storage */ }
     S.soc = S.socs.some(s => s.sigla === g) ? g : S.socs[0].sigla;
   } catch { return vistaLogin(); }
+  const sinNombres = !Object.keys(PERSONAS).length;
+  cargarPersonas(() => { if (sinNombres) router(); });
   await router();
 }
 window.addEventListener('hashchange', router);
@@ -1798,7 +1825,7 @@ async function adminConfig(el) {
 async function adminAuditoria(el) {
   const r = await api('/api/auditoria');
   el.innerHTML = `<div class="tabla-wrap tabla-scroll" style="max-height:65vh"><table><thead><tr><th>Cuándo</th><th>Quién</th><th>Entidad</th><th>Acción</th><th>Campo</th><th>Antes → Después</th></tr></thead><tbody>
-    ${r.auditoria.map(a => `<tr><td class="small mono">${fmtFH(a.ts)}</td><td class="small">${esc(a.usuario)}</td><td class="small">${a.entidad === 'insumo' ? `<a href="#/insumo/${esc(a.entidad_id)}">insumo #${esc(a.entidad_id)}</a>` : esc([a.entidad, a.entidad_id].filter(x => x != null && x !== '').join(' ') || '—')}</td><td class="small">${esc(a.accion)}</td><td class="small mono">${esc(a.campo || '')}</td><td class="small mono">${esc(String(a.valor_anterior ?? '').slice(0, 80))} → ${esc(String(a.valor_nuevo ?? '').slice(0, 80))}</td></tr>`).join('')}
+    ${r.auditoria.map(a => `<tr><td class="small mono">${fmtFH(a.ts)}</td><td class="small">${esc(persona(a.usuario))}</td><td class="small">${a.entidad === 'insumo' ? `<a href="#/insumo/${esc(a.entidad_id)}">insumo #${esc(a.entidad_id)}</a>` : esc([a.entidad, a.entidad_id].filter(x => x != null && x !== '').join(' ') || '—')}</td><td class="small">${esc(a.accion)}</td><td class="small mono">${esc(a.campo || '')}</td><td class="small mono">${esc(String(a.valor_anterior ?? '').slice(0, 80))} → ${esc(String(a.valor_nuevo ?? '').slice(0, 80))}</td></tr>`).join('')}
   </tbody></table></div>`;
 }
 
@@ -1811,7 +1838,7 @@ async function adminAuditoria(el) {
 // ---------------------------------------------------------------------------
 async function vistaMiCuenta(el) {
   if (S.user.central) {
-    el.innerHTML = `<div class="encabezado"><div><h1>Mi cuenta</h1><p>${esc(S.user.email)} · rol ${esc(S.user.rol)}</p></div></div>
+    el.innerHTML = `<div class="encabezado"><div><h1>Mi cuenta</h1><p>${esc(persona(S.user.email))} · ${esc(S.user.email)} · rol ${esc(S.user.rol)}</p></div></div>
       ${bloqueInstalar()}
       <div class="panel panel-pad" style="max-width:560px"><h2 style="margin-bottom:12px">Usuario y contraseña</h2>
         <p class="muted">Usás el mismo usuario en todas las herramientas de Lucciano's. La contraseña y los permisos se manejan desde el portal.</p>
@@ -1819,7 +1846,7 @@ async function vistaMiCuenta(el) {
     montarInstalar(el);
     return;
   }
-  el.innerHTML = `<div class="encabezado"><div><h1>Mi cuenta</h1><p>${esc(S.user.email)} · rol ${esc(S.user.rol)}</p></div></div>
+  el.innerHTML = `<div class="encabezado"><div><h1>Mi cuenta</h1><p>${esc(persona(S.user.email))} · ${esc(S.user.email)} · rol ${esc(S.user.rol)}</p></div></div>
     ${bloqueInstalar()}
     <div class="panel panel-pad" style="max-width:560px"><h2 style="margin-bottom:12px">Doble factor</h2>
       ${S.user.totp_activo ? '<p><span class="badge b-ok">Activo</span> Te vamos a pedir el código de tu app autenticadora al ingresar.</p>'
