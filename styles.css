@@ -1132,3 +1132,6 @@ html, body { touch-action: manipulation; }
 .tabla-vinc .vp-shares { font: 700 10.5px var(--sans); text-transform: uppercase; letter-spacing: .5px; color: var(--accent-ink, var(--accent)); background: var(--accent-soft); border-radius: var(--r-pill); padding: 1px 7px; margin-left: 6px; }
 .v-sug-mp { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
 .v-sug-mp .btn { max-width: 100%; white-space: normal; text-align: left; }
+
+/* Textos de encabezado y descripciones a todo el ancho (sin cortarse a media pantalla) */
+.encabezado p, .bienv p, .hero p, .cfg-row .d, .titular, .aviso-puesto { max-width: none; }
